@@ -134,6 +134,7 @@ bcftools index GRCH37.dbsnp157.chr.vcf.gz
 `chrmap.txt` example:
 
 ```
+cat > chrmap.txt <<EOF
 NC_000001.10    1
 NC_000002.11    2
 NC_000003.11    3
@@ -158,6 +159,7 @@ NC_000021.8     21
 NC_000022.10    22
 NC_000023.10    X
 NC_000024.9     Y
+EOF
 ```
 
 3) Extract autosomes + X (example)
