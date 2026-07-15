@@ -314,9 +314,16 @@ tabix -p vcf GCF_000001405.25.bgz
 bcftools norm -m -any --thread 10 -Oz -o GRCH37.dbsnp157.vcf.gz GCF_000001405.25.bgz
 ```
 
-2. Rename chromosome names (optional, recommended)
-```bash
-cat > chrmap.txt <<EOF
+2) Rename chromosome names (optional, recommended)
+
+```
+bcftools annotate --rename-chrs chrmap.txt GRCH37.dbsnp157.vcf.gz --thread 10 -Oz -o GRCH37.dbsnp157.chr.vcf.gz
+bcftools index GRCH37.dbsnp157.chr.vcf.gz
+```
+
+`chrmap.txt` example:
+
+```
 NC_000001.10    1
 NC_000002.11    2
 NC_000003.11    3
@@ -341,10 +348,6 @@ NC_000021.8     21
 NC_000022.10    22
 NC_000023.10    X
 NC_000024.9     Y
-EOF
-
-bcftools annotate --rename-chrs chrmap.txt GRCH37.dbsnp157.vcf.gz --thread 10 -Oz -o GRCH37.dbsnp157.chr.vcf.gz
-bcftools index GRCH37.dbsnp157.chr.vcf.gz
 ```
 
 3. Extract chromosomes 1 to X, then export the needed columns:
