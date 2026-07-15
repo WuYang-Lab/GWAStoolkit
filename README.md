@@ -1,121 +1,311 @@
-# 🧬 GWAStoolkit
+# GWAStoolkit
 
-**An unified, high-performance C++ toolkit for processing GWAS summary statistics.**
+**A unified, high-performance C++ toolkit for processing GWAS summary statistics.**
+
 ![GWAStoolkit](image/README/1767151723281.png)
 
 ![GitHub tag](https://img.shields.io/github/v/tag/Crazzy-Rabbit/GWAStoolkit)
 ![GitHub release](https://img.shields.io/github/v/release/Crazzy-Rabbit/GWAStoolkit)
 ![License](https://img.shields.io/github/license/Crazzy-Rabbit/GWAStoolkit)
-![badge_commit_m](https://img.shields.io/github/commit-activity/m/Crazzy-Rabbit/GWAStoolkit)
+![Monthly commits](https://img.shields.io/github/commit-activity/m/Crazzy-Rabbit/GWAStoolkit)
 ![Stars](https://img.shields.io/github/stars/Crazzy-Rabbit/GWAStoolkit?style=social)
 
-GWAStoolkit integrates multiple commonly needed GWAS operations into a single, efficient command-line tool.
-It provides consistent interfaces, shared parameters across subcommands, and fast performance for very large datasets.
+GWAStoolkit integrates common GWAS summary-statistic processing steps into one flag-driven command-line tool. There are no subcommands: the program decides what to run from the flags you provide.
 
 ---
 
-## 📌 Table of Contents
+## Highlights
 
-- [✨ Highlights](#-highlights)
-- [⚙️ Installation](#️-installation)
-- [🚀 Quick Start](#-quick-start)
-- [⭐ Commands](#-commands)
-  - [1) rsidImpu](#1-rsidimpu--fast-rsid-annotation-using-dbsnp)
-  - [2) convert](#2-convert--convert-between-gwas-formats)
-  - [3) or2beta](#3-or2beta--convert-or--beta--se)
-  - [4) computeNeff](#4-computeneff--compute-effective-sample-size-binary-traits)
-- [🧩 Recommended Workflows](#-recommended-workflows)
-- [📦 Unified Argument System](#-unified-argument-system)
-- [🧪 Output Examples](#-output-examples)
-- [🧯 Troubleshooting](#-troubleshooting)
+- Fast rsID annotation from dbSNP text, gzipped text, or PLINK `.bim`.
+- CHR/POS lookup with allele-aware matching: GWAS `A1/A2` can match dbSNP `REF/ALT` in either order.
+- OR to beta/SE conversion.
+- Sample-size filling from fixed case/control, per-row case/control columns, or total-N.
+- Optional beta/SE standardization through `--std-effect`.
+- Final format conversion to `gwas`, `cojo`, `popcorn`, or `mrmega`.
+- Built-in QC for available beta, SE, freq, P, and N columns.
+- Optional duplicate SNP removal by smallest P-value.
+- Quiet default logging, with `--verbose` for column mappings, scan progress, and debug examples.
 
----
+## Execution Model
 
-## ✨ Highlights
+Operations are selected only by flags:
 
-- **Fast rsID annotation** using dbSNP (txt/gz supported, for dbSNP > 30GB, 6 millions of SNPs within 10 min)
-- **Allele-aware matching**:
-  - A1/A2 swap
-  - Strand complement (A↔T, C↔G)
-- **Format conversion** to commonly used downstream tools (COJO / POPCORN / MR-MEGA, etc.)
-- **OR → beta/SE** conversion for case/control GWAS
-- **Binary Neff computation** and standardization
-- **Built-in QC** (MAF, beta, SE, P, freq, N) and optional duplicate SNP removal
+- `--or COL` converts OR to beta/SE.
+- `--case --control`, `--case-col --control-col`, or numeric `--N` fills sample size.
+- `--std-effect` standardizes beta/SE using binary effective N or continuous total N.
+- `--dbsnp FILE` annotates/fills rsID.
+- `--format` writes the final output in a supported downstream format.
 
----
+When several flags are used together, GWAStoolkit runs them in a fixed order:
 
-## ⚙️ Installation
+```text
+OR -> sample size / standardized effect -> rsID -> final format conversion
+```
 
-### Dependencies
+Input columns are required only when the requested operation needs them. For example, `CHR` and `POS` are required only when `--dbsnp` is used. Beta/SE may be absent if `--or` is used to generate them before final format conversion.
 
-- g++ (support C++17)
+## Installation
+
+Dependencies:
+
+- g++ with C++17 support
 - zlib
 
-### Build
+Build:
 
-```
-git clone https://github.com/Crazzy-Rabbit/GWAStoolkit.git
-cd GWAStoolkit
-
-./GWAStoolkit --help
-```
-
-Optionally, you can recompile it to fit your system :
-
-```
-cd GWAStoolkit
-make clean 
+```bash
+make clean
 make
+```
 
+This creates:
+
+```bash
+./GWAStoolkit
+```
+
+Show help:
+
+```bash
 ./GWAStoolkit --help
 ```
 
-## 🚀 Quick Start
+## Quick Start
 
-List all commands:
+OR to beta/SE, fixed total sample size, rsID annotation, and COJO output in one call:
 
+```bash
+./GWAStoolkit \
+  --gwas-summary gwas_or.txt.gz \
+  --out final.cojo.rsid.txt.gz \
+  --or OR \
+  --case 20000 \
+  --control 30000 \
+  --dbsnp GRCH37.dbSNP157.txt \
+  --dbchr CHROM --dbpos POS --dbA1 REF --dbA2 ALT --dbrsid ID \
+  --chr CHR --pos POS \
+  --SNP SNP --A1 A1 --A2 A2 \
+  --freq freq --beta beta --se se --pval P \
+  --format cojo \
+  --threads 4
 ```
-./GWAStoolkit --help
+
+The same style works for every workflow: add the flags for the operations you want, and GWAStoolkit will execute them in the correct order.
+
+## Workflow Steps
+
+This section follows the real execution order used internally by GWAStoolkit.
+
+### 1. OR to Beta/SE
+
+```bash
+./GWAStoolkit \
+  --gwas-summary gwas_or.txt.gz \
+  --out gwas.beta.txt.gz \
+  --or OR \
+  --SNP SNP --A1 A1 --A2 A2 \
+  --freq freq --pval P --N N \
+  --format gwas
 ```
 
-## ⭐ Commands
+If SE is unavailable, GWAStoolkit can estimate SE from P-value. If both SE and P are absent, SE is set to `999`.
 
-### 1️⃣ rsidImpu — Fast rsID annotation using dbSNP
+### 2. Add Sample Size Without Standardization
 
-- Supports `txt` or `gz` input and output
-- Allele-aware matching with:
-  - A1/A2 swapping
-  - Strand complement (A↔T, C↔G)
-- dbSNP / bim supported
-- Optional output formats (COJO, POPCORN, MR-MEGA, etc.)
-- Automatic QC: MAF, beta, se, p, freq, N
-- Remove duplicate SNPs by smallest P-value
-- Performance note:: **dbSNP > 30GB, 6 millions of SNPs within 10 min**
+Fixed case/control counts:
 
-#### ❗Chromosome mapping note
-
- **If your chr symbol meets the requirements listed below, then you don't need to modify the "chr" symbol in the dbSNP. It will automatically perform the mapping.**
-
-| GWAS     | dbSNP            | will mapped as |
-| -------- | ---------------- | -------------- |
-| `1`    | `chr1`         | `1`          |
-| `1`    | `01`           | `1`          |
-| `1`    | `NC_000001.11` | `1`          |
-| `chrX` | `23`           | `X`          |
-| `24`   | `chrY`         | `Y`          |
-| `MT`   | `chrM`         | `MT`         |
-| `MT`   | `NC_012920.1`  | `MT`         |
-
-##### dbSNP VCF pre-processing (example: GRCh37 + dbSNP 157)
-
-This section shows one common way to convert NCBI dbSNP VCF into a fast text file with columns:
-`CHROM POS ID REF ALT`.
-
-> Note: dbSNP VCF filenames may change over time on NCBI FTP; adjust if needed.
-
-1) Split multi-allelic sites into biallelic
-
+```bash
+./GWAStoolkit \
+  --gwas-summary gwas.txt.gz \
+  --out gwas.N.txt.gz \
+  --case 20000 \
+  --control 30000 \
+  --format gwas
 ```
+
+Per-row case/control columns:
+
+```bash
+./GWAStoolkit \
+  --gwas-summary gwas.txt.gz \
+  --out gwas.N.txt.gz \
+  --case-col n_case \
+  --control-col n_control \
+  --format gwas
+```
+
+### 3. Standardized Effect
+
+Binary trait with fixed case/control counts:
+
+```bash
+./GWAStoolkit \
+  --gwas-summary gwas.txt.gz \
+  --out final.std.cojo.txt.gz \
+  --case 20000 \
+  --control 30000 \
+  --std-effect \
+  --SNP SNP --A1 A1 --A2 A2 \
+  --freq freq --beta beta --se se --pval P \
+  --format cojo
+```
+
+Continuous trait with fixed total N:
+
+```bash
+./GWAStoolkit \
+  --gwas-summary gwas.txt.gz \
+  --out final.std.cojo.txt.gz \
+  --N 50000 \
+  --std-effect \
+  --SNP SNP --A1 A1 --A2 A2 \
+  --freq freq --beta beta --se se --pval P \
+  --format cojo
+```
+
+Continuous trait with an existing total-N column:
+
+```bash
+./GWAStoolkit \
+  --gwas-summary gwas.txt.gz \
+  --out final.std.cojo.txt.gz \
+  --N N \
+  --std-effect \
+  --SNP SNP --A1 A1 --A2 A2 \
+  --freq freq --beta beta --se se --pval P \
+  --format cojo
+```
+
+### 4. rsID Annotation
+
+```bash
+./GWAStoolkit \
+  --gwas-summary gwas.txt.gz \
+  --out gwas.rsid.txt.gz \
+  --dbsnp GRCH37.dbSNP157.txt \
+  --dbchr CHROM --dbpos POS --dbA1 REF --dbA2 ALT --dbrsid ID \
+  --chr CHR --pos POS \
+  --A1 A1 --A2 A2 \
+  --format gwas
+```
+
+rsID matching uses:
+
+```text
+GWAS CHR/POS == dbSNP CHR/POS
+and
+{GWAS A1, GWAS A2} == {dbSNP REF, dbSNP ALT}
+```
+
+Allele matching is case-insensitive and order-insensitive. No strand-complement matching is applied.
+
+### 5. Final Format Conversion
+
+```bash
+./GWAStoolkit \
+  --gwas-summary gwas.txt.gz \
+  --out gwas.cojo.txt.gz \
+  --SNP SNP --A1 A1 --A2 A2 \
+  --freq freq --beta beta --se se --pval P --N N \
+  --format cojo
+```
+
+## Formulas
+
+### OR to Beta
+
+$$
+\beta = \ln(\mathrm{OR})
+$$
+
+If P-value is available and SE is absent, GWAStoolkit estimates SE from the two-sided P-value:
+
+$$
+z = \left|\Phi^{-1}\left(1 - \frac{P}{2}\right)\right|
+$$
+
+$$
+\mathrm{SE} = \frac{|\beta|}{z}
+$$
+
+If both SE and P are absent, SE is set to `999` as a missing-SE sentinel.
+
+### Total Sample Size
+
+Without `--std-effect`, case/control flags write total sample size:
+
+$$
+N_{\mathrm{total}} = N_{\mathrm{case}} + N_{\mathrm{control}}
+$$
+
+### Effective Sample Size for Binary Traits
+
+With `--std-effect`, binary traits use effective sample size:
+
+$$
+N_{\mathrm{eff}} =
+\frac{4N_{\mathrm{case}}N_{\mathrm{control}}}
+{N_{\mathrm{case}} + N_{\mathrm{control}}}
+$$
+
+For per-row case/control columns:
+
+$$
+N_{\mathrm{eff}, i} =
+\frac{4N_{\mathrm{case}, i}N_{\mathrm{control}, i}}
+{N_{\mathrm{case}, i} + N_{\mathrm{control}, i}}
+$$
+
+### Standardized Effect
+
+GWAStoolkit standardizes beta/SE using:
+
+$$
+z = \frac{\beta}{\mathrm{SE}}
+$$
+
+$$
+\mathrm{SE}_{\mathrm{std}} =
+\frac{1}
+{\sqrt{2f(1-f)(N_{\mathrm{scale}} + z^2)}}
+$$
+
+$$
+\beta_{\mathrm{std}} = z \times \mathrm{SE}_{\mathrm{std}}
+$$
+
+For binary traits:
+
+$$
+N_{\mathrm{scale}} = N_{\mathrm{eff}}
+$$
+
+For continuous traits:
+
+$$
+N_{\mathrm{scale}} = N_{\mathrm{total}}
+$$
+
+## dbSNP Preparation
+
+GWAStoolkit can read dbSNP as a tab-delimited text file with columns such as:
+
+```text
+CHROM POS ID REF ALT
+```
+
+It also supports PLINK `.bim` / `.bim.gz`, interpreted as:
+
+```text
+CHR RSID CM POS A1 A2
+```
+
+### VCF to Text Example
+
+Example for GRCh37 dbSNP 157:
+
+1. Split multi-allelic sites into biallelic
+```bash
 wget https://ftp.ncbi.nih.gov/snp/latest_release/VCF/GCF_000001405.25.gz
 
 gunzip -c GCF_000001405.25.gz | bgzip -c > GCF_000001405.25.bgz
@@ -124,16 +314,9 @@ tabix -p vcf GCF_000001405.25.bgz
 bcftools norm -m -any --thread 10 -Oz -o GRCH37.dbsnp157.vcf.gz GCF_000001405.25.bgz
 ```
 
-2) Rename chromosome names (optional, recommended)
-
-```
-bcftools annotate --rename-chrs chrmap.txt GRCH37.dbsnp157.vcf.gz --thread 10 -Oz -o GRCH37.dbsnp157.chr.vcf.gz
-bcftools index GRCH37.dbsnp157.chr.vcf.gz
-```
-
-`chrmap.txt` example:
-
-```
+2. Rename chromosome names (optional, recommended)
+```bash
+cat > chrmap.txt <<EOF
 NC_000001.10    1
 NC_000002.11    2
 NC_000003.11    3
@@ -158,248 +341,148 @@ NC_000021.8     21
 NC_000022.10    22
 NC_000023.10    X
 NC_000024.9     Y
+EOF
+
+bcftools annotate --rename-chrs chrmap.txt GRCH37.dbsnp157.vcf.gz --thread 10 -Oz -o GRCH37.dbsnp157.chr.vcf.gz
+bcftools index GRCH37.dbsnp157.chr.vcf.gz
 ```
 
-3) Extract autosomes + X (example)
+3. Extract chromosomes 1 to X, then export the needed columns:
 
-```
+```bash
 bcftools view -r 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,X \
-GRCH37.dbsnp157.chr.vcf.gz --thread 10 -Oz -o GRCH37.dbsnp157.1toXchr.vcf.gz
-```
+  GRCH37.dbsnp157.vcf.gz \
+  --thread 10 -Oz \
+  -o GRCH37.dbsnp157.1toXchr.vcf.gz
 
-4) Export to text as `CHROM POS ID REF ALT`
-
-```
 (
-    echo -e "CHROM\tPOS\tID\tREF\tALT"
-    bcftools query -f '%CHROM\t%POS\t%ID\t%REF\t%ALT\n' GRCH37.dbsnp157.1toXchr.vcf.gz
+  echo -e "CHROM\tPOS\tID\tREF\tALT"
+  bcftools query -f '%CHROM\t%POS\t%ID\t%REF\t%ALT\n' GRCH37.dbsnp157.1toXchr.vcf.gz
 ) > GRCH37.dbSNP157.txt
 ```
 
-The output `GRCH37.dbSNP157.txt` can be used in `reidImpu`
+Then use:
 
-#### rsidImpu example
-
-```
-gwas=/public/home/shilulu/yqyan/0_txt/All_2019_CHEESE_BBJ_autosome_Pcorrected.txt
-dbSNP=/public/home/shilulu/Wulab/dbSNP/GRCH37.dbSNP157.txt
-out=/public/home/shilulu/yqyan/0_txt/rsID/CHEESE_BBJ_annotated.txt.gz
-logfile=/public/home/shilulu/yqyan/0_txt/rsID/CHEESE_BBJ_annotate.log
-
-./GWAStoolkit rsidImpu \
-  --gwas-summary $gwas \
-  --dbsnp $dbSNP \
-  --dbchr CHROM \
-  --dbpos POS \
-  --dbA1 REF \
-  --dbA2 ALT \
-  --dbrsid ID \
-  --chr CHR \
-  --pos POS \
-  --A1 A1 \
-  --A2 A2 \
-  --beta BETA \
-  --se SE \
-  --freq A1Frq \
-  --pval P \
-  --out $out \
-  --log $logfile \
-  --threads 1
+```bash
+--dbsnp GRCH37.dbSNP157.txt \
+--dbchr CHROM --dbpos POS --dbA1 REF --dbA2 ALT --dbrsid ID
 ```
 
-Output as COJO format (example):
+### Chromosome Name Handling
 
-```
-./GWAStoolkit rsidImpu ... --format cojo
-```
+GWAStoolkit canonicalizes common chromosome names internally. Typical accepted forms include:
 
-### 2️⃣ convert — Convert between GWAS formats
+| Input form | Internal meaning |
+| --- | --- |
+| `1`, `01`, `chr1`, `CHR1`, `NC_000001.11` | chromosome 1 |
+| `X`, `chrX`, `23`, `NC_000023.11` | chromosome X |
+| `Y`, `chrY`, `24`, `NC_000024.11` | chromosome Y |
+| `M`, `MT`, `chrM`, `NC_012920.1` | mitochondrial chromosome |
 
-Convert any GWAS summary file to formats required by:
+Build consistency is still required: GRCh37 GWAS should be matched against GRCh37 dbSNP, and GRCh38 GWAS against GRCh38 dbSNP.
 
-- **GWAS standard**
-- **GCTA-COJO**
-- **POPCORN**
-- **MR-MEGA**
-  Example:
+## Arguments
 
-```
-./GWAStoolkit convert \
-  --gwas-summary gwas.txt \
-  --out gwas.cojo.txt \
-  --format cojo \
-  --SNP SNP \
-  --A1 A1 --A2 A2 \
-  --freq freq \
-  --beta beta \
-  --se se \
-  --pval p \
-  --n N
-```
+### Required
 
-### 3️⃣ or2beta — Convert OR → beta + SE
+| Flag | Meaning |
+| --- | --- |
+| `--gwas-summary FILE` | Input GWAS summary statistics. Text and gzipped input are supported. |
+| `--out FILE` | Output file. Text and gzipped output are supported. |
 
-- Converts OR to log-odds beta
-- Computes SE from OR, or from P-value if needed
-- Full QC support
+### Common Column Flags
 
-Example (COJO output usually expects N; provide `--n` if required by your downstream format):
+| Flag | Meaning | Default |
+| --- | --- | --- |
+| `--SNP COL` | SNP identifier column | `SNP` |
+| `--chr COL --pos COL` | GWAS chromosome/position columns. Required only with `--dbsnp`. | `CHR` / `POS` |
+| `--A1 COL --A2 COL` | GWAS allele columns | `A1` / `A2` |
+| `--freq COL` | Allele frequency column | `freq` |
+| `--beta COL` | Beta column to read/write | `b` |
+| `--se COL` | Standard error column to read/write | `se` |
+| `--pval COL` | P-value column | `p` |
+| `--N COL_OR_VALUE`, `--n COL_OR_VALUE` | Sample-size column name or fixed numeric total N | `N` |
 
-```
-./GWAStoolkit or2beta \
-  --gwas-summary gwas.txt \
-  --out gwas.beta.txt \
-  --SNP SNP \
-  --A1 A1 --A2 A2 \
-  --freq freq \
-  --pval P \
-  --or OR \
-  --n N \
-  --format cojo
-```
+### Operation Flags
 
-### 4️⃣ computeNeff — Compute effective sample size (binary traits)
+| Flag | Meaning |
+| --- | --- |
+| `--or COL` | Convert odds ratio in `COL` to beta/SE. |
+| `--case INT --control INT` | Use fixed case/control counts. Without `--std-effect`, writes total N. With `--std-effect`, uses binary effective N. |
+| `--case-col COL --control-col COL` | Use per-row case/control columns. |
+| `--std-effect` | Standardize beta/SE using sample size. |
+| `--dbsnp FILE` | Annotate/fill rsID from dbSNP text/gz or PLINK `.bim`. |
+| `--dbchr COL --dbpos COL` | dbSNP chromosome/position columns. |
+| `--dbA1 COL --dbA2 COL` | dbSNP allele columns, usually `REF` and `ALT`. |
+| `--dbrsid COL` | dbSNP rsID column, usually `ID`. |
+| `--format gwas\|cojo\|popcorn\|mrmega` | Final output format. |
 
-For case/control GWAS:
+### QC and Runtime Flags
 
-$$
-N_{eff} = \frac{4 \cdot case \cdot control}{case + control}
-$$
+| Flag | Meaning | Default |
+| --- | --- | --- |
+| `--maf VALUE` | MAF threshold. Must be between 0 and 0.5. | `0.01` |
+| `--remove-dup-snp` | Keep one row per SNP, using the smallest P-value when available. | off |
+| `--threads N`, `--thread-num N` | Number of OpenMP threads. | `1` |
+| `--log FILE` | Write log output to file. | none |
+| `--verbose` | Print column mappings, scan progress, temporary files, and rsID mismatch examples. | off |
+| `--keep-temp` | Keep intermediate files generated by multi-step calls. | off |
 
-After computing $N_{eff}$, SNPs can be standardized using:
+## Format Requirements
 
-- $z = \frac{beta} {se}$
+For final non-`gwas` output, the processed GWAS table must contain the columns required by that format. These columns may already exist in the input or be generated by earlier flags in the same call.
 
-$$
-se = \frac{1}{\sqrt{2p(1-p)\left(N_{\mathrm{eff}} + z^2\right)}}
-$$
+| Format | Required columns |
+| --- | --- |
+| `cojo` | `SNP`, `A1`, `A2`, `freq`, `beta`, `se`, `p`, `N` |
+| `popcorn` | `SNP`, `A1`, `A2`, `freq`, `beta`, `se`, `N` |
+| `mrmega` | `SNP`, `A1`, `A2`, `freq`, `beta`, `se`, `p`, `N` |
 
-$$
-beta= z * se
-$$
+If required fields are missing, add the relevant operation flags first. For example, use `--or` to create beta/SE from OR, and use `--case --control`, `--case-col --control-col`, or numeric `--N` to create N.
 
-where $p$ is the $MAF$.
+Example COJO output:
 
-**Modes**
-
-- **Mode 1** — Fixed global case/control counts
-- **Mode 2** — Per-SNP `case/control` columns
-  Mode 1 example:
-
-```
-./GWAStoolkit computeNeff \
-  --gwas-summary gwas.txt \
-  --SNP SNP \
-  --A1 A1 --A2 A2 \
-  --freq freq \
-  --beta beta \
-  --se se \
-  --pval p \
-  --case 20000 \
-  --control 30000 \
-  --format cojo \
-  --out gwas.neff.txt
-```
-
-Mode 2 example:
-
-```
-./GWAStoolkit computeNeff \
-  --gwas-summary gwas.txt \
-  --SNP SNP \
-  --A1 A1 --A2 A2 \
-  --freq freq \
-  --beta beta \
-  --se se \
-  --pval p \
-  --case-col n_case \
-  --control-col n_control \
-  --format cojo \
-  --out gwas.neff.txt
-```
-
-## 🧩 Recommended Workflows
-
-Below are practical end-to-end recipes commonly used in GWAS pipelines.
-
-**Case/control GWAS with OR (produce COJO-ready output)**
-
-```
-# 1) OR -> beta/SE
-./GWAStoolkit or2beta \
-  --gwas-summary gwas_or.txt.gz \
-  --out step1.beta.txt.gz \
-  --SNP SNP --A1 A1 --A2 A2 --freq freq --pval P --or OR \
-  --n N \
-  --format gwas
-
-# 2) Compute Neff (and standardize)
-./GWAStoolkit computeNeff \
-  --gwas-summary step1.beta.txt.gz \
-  --out step2.neff.txt.gz \
-  --SNP SNP --A1 A1 --A2 A2 --freq freq --beta beta --se se --pval P \
-  --case 20000 --control 30000 \
-  --format gwas
-
-# 3) Add rsID (optional, recommended for many downstream tools)
-./GWAStoolkit rsidImpu \
-  --gwas-summary step2.neff.txt.gz \
-  --dbsnp GRCH37.dbSNP157.txt \
-  --dbchr CHROM --dbpos POS --dbA1 REF --dbA2 ALT --dbrsid ID \
-  --chr CHR --pos POS --A1 A1 --A2 A2 \
-  --beta b --se se --freq freq --pval p \
-  --out final.cojo.rsid.txt.gz \
-  --format cojo \
-  --threads 4
-```
-
-## 📦 Unified Argument System
-
-All subcommands share a consistent argument style.
-
-| Parameter                                         | Description                           | Default       |
-| ------------------------------------------------- | ------------------------------------- | ------------- |
-| `--gwas-summary`                                | Input GWAS (txt/tsv/csv/gz)           | required      |
-| `--out`                                         | Output file (txt/gz supported)        | required      |
-| `--format`                                      | gwas/cojo/popcorn/mrmega              | gwas          |
-| `--chr` `--pos` `--A1` `--A2`             | Column names                          | CHR/POS/A1/A2 |
-| `--freq` `--beta` `--se` `--pval` `--n` | Effect model columns                  | freq/b/se/p/N |
-| `--maf`                                         | MAF threshold                         | 0.01          |
-| `--remove-dup-snp`                              | Drop duplicated SNP (keep smallest P) | off           |
-| `--threads`                                     | Multi-threading                       | 1             |
-| `--log FILE`                                    | Write log file                        | none          |
-
-Additional command-specific parameters:
-
-| Command     | Extra Required Parameters                                                                              |
-| ----------- | ------------------------------------------------------------------------------------------------------ |
-| rsidImpu    | `--dbsnp --dbchr --dbpos --dbA1 --dbA2 --dbrsid --chr --pos --A1 --A2`                               |
-| convert     | `--SNP --A1 --A2 --freq --beta --se --pval --N`                                                      |
-| or2beta     | `--SNP --A1 --A2 --freq --or --pval --N`                                                             |
-| computeNeff | `--SNP --A1 --A2 --freq --beta --se --pval --N (--case & --control) or (--case-col & --control-col)` |
-
-## 🧪 Example Output (COJO Format `--format cojo`)
-
-```
-SNP       A1  A2  freq   b    se      p       N
+```text
+SNP       A1  A2  freq   b       se      p       N
 rs1000    A   G   0.37   0.145   0.035   1e-5    50000
 rs2000    T   C   0.42  -0.080   0.025   2e-3    50000
-...
 ```
 
-## 🧯 Troubleshooting
+## Logging
 
-**1)** “No rsID matched / very low match rate”
+Use `--verbose` when debugging column names, dbSNP scans, or low rsID match rates:
 
-- Check genome build consistency (GRCh37 vs GRCh38)
-- Ensure chr naming is compatible (see mapping table)
-- Check allele columns (A1/A2) and whether GWAS is effect/other allele
+```bash
+./GWAStoolkit ... --verbose --log run.log
+```
 
-**2)** “COJO output missing N / downstream tool complains”
+Verbose mode prints column mapping, temporary file paths, dbSNP progress, allele direction counts, and the first rsID allele mismatch examples.
 
-- COJO typically expects an `N` column.
-- Provide `--n <column>` in `convert/or2beta`, or use `computeNeff` to generate effective `N`.
+## Troubleshooting
 
-**3)** Multi-allelic sites in dbSNP
+### Very Low rsID Match Rate
 
-- Use `bcftools norm -m -any` to split into biallelic before extracting to text.
+- Check genome build consistency: GRCh37 vs GRCh38.
+- Confirm `--chr`, `--pos`, `--A1`, and `--A2` point to the same columns used in your reference matching script.
+- Confirm dbSNP columns with `--dbchr`, `--dbpos`, `--dbA1`, `--dbA2`, and `--dbrsid`.
+- Use `--verbose` and inspect `rsID allele mismatch example` lines.
+- Make sure multi-allelic sites were split with `bcftools norm -m -any`.
+
+### COJO Output Missing N
+
+COJO requires an `N` column. Use one of:
+
+```bash
+--N N
+--N 50000
+--case 20000 --control 30000
+--case-col n_case --control-col n_control
+```
+
+### Continuous Trait Standardization
+
+For continuous traits, use total N through `--N`. Do not use case/control unless the trait is binary.
+
+### Binary Trait Standardization
+
+For binary traits, use case/control counts and `--std-effect` so GWAStoolkit can compute effective N.

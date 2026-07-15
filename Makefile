@@ -3,29 +3,10 @@
 #########################################
 
 CXX = g++
-CXXFLAGS = -std=c++17 -O3 -fopenmp -Isrc -DUSE_RMATH
+CXXFLAGS = -std=c++17 -O3 -fopenmp -Iinclude -DUSE_RMATH
 LDFLAGS  = -lz -lm
 
-SRC = \
-    src/main.cpp \
-    src/cmds/cmd_rsidImpu.cpp \
-    src/cmds/cmd_convert.cpp \
-    src/cmds/cmd_or2beta.cpp \
-    src/cmds/cmd_computeNeff.cpp \
-    src/rsidImpu/rsidImpu.cpp \
-    src/convert/convert.cpp \
-    src/or2beta/or2beta.cpp \
-    src/computeNeff/computeNeff.cpp \
-    src/utils/args.cpp \
-    src/utils/FormatEngine.cpp \
-    src/utils/gadgets.cpp \
-    src/utils/gwasQC.cpp \
-    src/utils/linereader.cpp \
-    src/utils/log.cpp \
-    src/utils/util.cpp \
-    src/utils/writer.cpp \
-    src/utils/StatFunc.cpp
-
+SRC = $(wildcard src/*.cpp)
 OBJ = $(SRC:.cpp=.o)
 TARGET = GWAStoolkit
 
