@@ -1,20 +1,14 @@
 #include "GWAStoolkit.hpp"
 
-#include "computeNeff.hpp"
-#include "convert.hpp"
 #include "gadgets.hpp"
 #include "log.hpp"
-#include "or2beta.hpp"
-#include "rsidImpu.hpp"
+#include "workflow.hpp"
 
-#include <chrono>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -44,8 +38,6 @@ static const set<string> value_flags = {
 static const set<string> switch_flags = {
     "--remove-dup-snp", "--std-effect", "--keep-temp", "--verbose", "--help", "-h"
 };
-
-static const string app_name = "GWAStoolkit";
 
 static void require_arg(bool cond, const string& msg) {
     if (!cond) {
@@ -124,99 +116,6 @@ static void parse_common(Args_GWAStoolkit& P, const map<string,string>& args) {
     P.keep_temp = args.count("--keep-temp") > 0;
 }
 
-static void copy_common(
-    const Args_GWAStoolkit& src,
-    CommonArgs& dst,
-    const string& input,
-    const string& output,
-    const string& format,
-    bool remove_dup
-) {
-    dst.gwas_file = input;
-    dst.out_file = output;
-    dst.col_SNP = src.col_SNP;
-    dst.g_chr = src.g_chr;
-    dst.g_pos = src.g_pos;
-    dst.g_A1 = src.g_A1;
-    dst.g_A2 = src.g_A2;
-    dst.g_p = src.g_p;
-    dst.col_freq = src.col_freq;
-    dst.col_beta = src.col_beta;
-    dst.col_se = src.col_se;
-    dst.col_n = src.col_n;
-    dst.format = format;
-    dst.remove_dup_snp = remove_dup;
-    dst.maf_threshold = src.maf_threshold;
-    dst.threads = src.threads;
-    dst.log_enabled = src.log_enabled;
-    dst.verbose = src.verbose;
-    dst.log_file = src.log_file;
-}
-
-static Args_Or2Beta make_or2beta_args(
-    const Args_GWAStoolkit& src,
-    const string& input,
-    const string& output,
-    const string& format,
-    bool remove_dup
-) {
-    Args_Or2Beta dst;
-    copy_common(src, dst, input, output, format, remove_dup);
-    dst.col_or = src.col_or;
-    return dst;
-}
-
-static Args_CalNeff make_neff_args(
-    const Args_GWAStoolkit& src,
-    const string& input,
-    const string& output,
-    const string& format,
-    bool remove_dup
-) {
-    Args_CalNeff dst;
-    copy_common(src, dst, input, output, format, remove_dup);
-    dst.is_single = src.is_single;
-    dst.is_column = src.is_column;
-    dst.has_sample_size = src.has_sample_size;
-    dst.std_effect = src.std_effect;
-    dst.case_n = src.case_n;
-    dst.control_n = src.control_n;
-    dst.sample_size = src.sample_size;
-    dst.case_col = src.case_col;
-    dst.control_col = src.control_col;
-    return dst;
-}
-
-static Args_RsidImpu make_rsid_args(
-    const Args_GWAStoolkit& src,
-    const string& input,
-    const string& output,
-    const string& format,
-    bool remove_dup
-) {
-    Args_RsidImpu dst;
-    copy_common(src, dst, input, output, format, remove_dup);
-    dst.dbsnp_file = src.dbsnp_file;
-    dst.d_chr = src.d_chr;
-    dst.d_pos = src.d_pos;
-    dst.d_A1 = src.d_A1;
-    dst.d_A2 = src.d_A2;
-    dst.d_rsid = src.d_rsid;
-    return dst;
-}
-
-static Args_Convert make_convert_args(
-    const Args_GWAStoolkit& src,
-    const string& input,
-    const string& output,
-    const string& format,
-    bool remove_dup
-) {
-    Args_Convert dst;
-    copy_common(src, dst, input, output, format, remove_dup);
-    return dst;
-}
-
 static void configure_threads(int threads) {
 #ifdef _OPENMP
     if (threads > 0) {
@@ -225,13 +124,6 @@ static void configure_threads(int threads) {
 #else
     (void)threads;
 #endif
-}
-
-static string format_seconds(long seconds) {
-    long h = seconds / 3600;
-    long m = (seconds % 3600) / 60;
-    long s = seconds % 60;
-    return to_string(h) + ":" + to_string(m) + ":" + to_string(s);
 }
 
 static bool setup_log_file(int argc, char* argv[]) {
@@ -250,28 +142,6 @@ static bool setup_log_file(int argc, char* argv[]) {
     return true;
 }
 
-static string temp_name(const string& out, const string& stage, size_t index) {
-    auto now = chrono::high_resolution_clock::now().time_since_epoch().count();
-    ostringstream oss;
-    oss << out << ".gwastoolkit." << now << ".step" << index << "." << stage << ".tmp";
-    return oss.str();
-}
-
-static void remove_temp(const string& path) {
-    if (path.empty()) return;
-    std::remove(path.c_str());
-    std::remove((path + ".unmatch").c_str());
-}
-
-static string next_output(
-    const Args_GWAStoolkit& P,
-    bool is_last,
-    const string& stage,
-    size_t index
-) {
-    return is_last ? P.out_file : temp_name(P.out_file, stage, index);
-}
-
 static void print_banner() {
     cout << "************************************************\n";
     cout << "* GWAStoolkit                                 *\n";
@@ -286,13 +156,14 @@ static string yesno(bool v) {
 }
 
 static vector<string> pipeline_steps(const Args_GWAStoolkit& P) {
-    vector<string> steps;
-    if (P.do_or2beta) steps.push_back("OR->beta/se");
-    if (P.do_compute_neff) steps.push_back(P.std_effect ? "sample size/std-effect" : "sample size");
+    vector<string> steps = {"Initial QC"};
+    if (P.do_or2beta) steps.push_back("OR->beta/SE");
+    if (P.do_compute_neff) steps.push_back(P.std_effect ? "effective N" : "sample size");
+    if (P.std_effect) steps.push_back("std-effect");
     if (P.do_rsid_impu) steps.push_back("rsID");
-
-    bool has_transform = P.do_or2beta || P.do_compute_neff || P.do_rsid_impu;
-    if ((P.format != "gwas") || !has_transform) steps.push_back("format");
+    steps.push_back("Final QC");
+    if (P.remove_dup_snp) steps.push_back("deduplicate");
+    steps.push_back("write " + P.format);
     return steps;
 }
 
@@ -316,8 +187,10 @@ static void print_options_summary(const Args_GWAStoolkit& P) {
     LOG_VERBOSE("  columns  : SNP=" + P.col_SNP + ", A1=" + P.g_A1 + ", A2=" + P.g_A2 +
                 ", beta=" + P.col_beta + ", se=" + P.col_se + ", p=" + P.g_p + ", N=" + P.col_n);
     LOG_VERBOSE("  remove duplicate SNPs: " + yesno(P.remove_dup_snp));
-    LOG_VERBOSE("  keep temporary files : " + yesno(P.keep_temp));
     if (P.do_rsid_impu) LOG_VERBOSE("  dbSNP    : " + P.dbsnp_file);
+    if (P.keep_temp) {
+        LOG_WARN("--keep-temp is accepted for compatibility but ignored: the unified workflow creates no intermediate files.");
+    }
 }
 
 } // namespace
@@ -328,7 +201,7 @@ void print_help() {
     "  GWAStoolkit --gwas-summary FILE --out FILE [flags]\n\n"
 
     "Operations are selected by flags:\n"
-    "  --or COL                       Convert OR to beta/se (SE/P optional; SE=999 if absent)\n"
+    "  --or COL                       Convert OR to beta/se (reuse SE or derive from P; otherwise NA)\n"
     "  --case INT --control INT        Add fixed total N (case + control)\n"
     "  --case-col COL --control-col COL\n"
     "                                 Add per-row total N (case + control)\n"
@@ -338,7 +211,8 @@ void print_help() {
     "                                 Final output format (default: gwas)\n\n"
 
     "Execution order:\n"
-    "  --or -> N/std-effect flags -> --dbsnp -> final format conversion.\n\n"
+    "  Initial QC -> --or -> N -> --std-effect -> --dbsnp -> Final QC\n"
+    "  -> duplicate removal -> one final write. Disabled flag steps are skipped.\n\n"
 
     "Required common arguments:\n"
     "  --gwas-summary FILE            Input GWAS summary statistics (txt / gz)\n"
@@ -379,7 +253,7 @@ void print_help() {
     "  --threads N, --thread-num N    Number of OpenMP threads\n"
     "  --log FILE                     Write log output to FILE\n"
     "  --verbose                      Print column mapping, progress, and mismatch examples\n"
-    "  --keep-temp                    Keep intermediate files\n";
+    "  --keep-temp                    Compatibility flag; no intermediate files are created\n";
 }
 
 Args_GWAStoolkit parse_flags(int argc, char* argv[]) {
@@ -476,84 +350,7 @@ Args_GWAStoolkit parse_flags(int argc, char* argv[]) {
 }
 
 void run_gwastoolkit(const Args_GWAStoolkit& P) {
-    string input = P.gwas_file;
-    string previous_temp;
-    size_t step = 0;
-
-    bool has_transform = P.do_or2beta || P.do_compute_neff || P.do_rsid_impu;
-    bool needs_final_convert = (P.format != "gwas") || !has_transform;
-    size_t total_steps = pipeline_steps(P).size();
-
-    auto finish_step = [&](const string& output) {
-        if (!P.keep_temp) remove_temp(previous_temp);
-        previous_temp = output == P.out_file ? "" : output;
-        input = output;
-    };
-
-    auto step_start = [&](const string& name, const string& output) {
-        LOG_INFO("Step " + to_string(step) + "/" + to_string(total_steps) + ": " + name);
-        LOG_VERBOSE("  input : " + input);
-        LOG_VERBOSE("  output: " + output);
-        return chrono::steady_clock::now();
-    };
-
-    auto step_done = [&](const chrono::steady_clock::time_point& start_time) {
-        auto elapsed = chrono::duration_cast<chrono::seconds>(
-            chrono::steady_clock::now() - start_time
-        ).count();
-        LOG_INFO("Step " + to_string(step) + " finished in " + format_seconds(static_cast<long>(elapsed)));
-    };
-
-    if (P.do_or2beta) {
-        ++step;
-        bool is_last = !P.do_compute_neff && !P.do_rsid_impu && !needs_final_convert;
-        string output = next_output(P, is_last, "or2beta", step);
-        Args_Or2Beta A = make_or2beta_args(P, input, output, is_last ? P.format : "gwas",
-                                           is_last && P.remove_dup_snp);
-        auto start_time = step_start("OR to beta/se", output);
-        run_or2beta(A);
-        step_done(start_time);
-        finish_step(output);
-    }
-
-    if (P.do_compute_neff) {
-        ++step;
-        bool is_last = !P.do_rsid_impu && !needs_final_convert;
-        string output = next_output(P, is_last, "neff", step);
-        Args_CalNeff A = make_neff_args(P, input, output, is_last ? P.format : "gwas",
-                                        is_last && P.remove_dup_snp);
-        auto start_time = step_start(P.std_effect ? "sample size / standardized effect" : "sample size", output);
-        run_computeNeff(A);
-        step_done(start_time);
-        finish_step(output);
-    }
-
-    if (P.do_rsid_impu) {
-        ++step;
-        bool is_last = !needs_final_convert;
-        string output = next_output(P, is_last, "rsid", step);
-        Args_RsidImpu A = make_rsid_args(P, input, output, is_last ? P.format : "gwas",
-                                         is_last && P.remove_dup_snp);
-        auto start_time = step_start("rsID annotation", output);
-        process_rsidImpu(A);
-        step_done(start_time);
-        finish_step(output);
-    }
-
-    if (needs_final_convert) {
-        ++step;
-        Args_Convert A = make_convert_args(P, input, P.out_file, P.format, P.remove_dup_snp);
-        auto start_time = step_start("format conversion", P.out_file);
-        run_convert(A);
-        step_done(start_time);
-        finish_step(P.out_file);
-    }
-
-    if (!P.keep_temp) {
-        remove_temp(previous_temp);
-    } else if (!previous_temp.empty()) {
-        LOG_INFO("Kept temporary file: " + previous_temp);
-    }
+    run_unified_workflow(P);
 }
 
 int main(int argc, char* argv[]) {
