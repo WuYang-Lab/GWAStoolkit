@@ -147,7 +147,7 @@ static void print_banner() {
     cout << "* GWAStoolkit                                 *\n";
     cout << "* GWAS summary statistics utility             *\n";
     cout << "* Authors: Loren Shi                           *\n";
-    cout << "* MIT License                                  *\n";
+    cout << "* MIT + NO CLAUDE License (MITNC-1.0)          *\n";
     cout << "************************************************\n\n";
 }
 

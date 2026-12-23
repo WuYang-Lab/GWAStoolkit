@@ -4,7 +4,7 @@
 
 ![GitHub tag](https://img.shields.io/github/v/tag/Crazzy-Rabbit/GWAStoolkit)
 ![GitHub release](https://img.shields.io/github/v/release/Crazzy-Rabbit/GWAStoolkit)
-[![License](https://img.shields.io/github/license/Crazzy-Rabbit/GWAStoolkit)](LICENSE)
+[![License MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-blue.svg)](LICENSE)
 ![Monthly commits](https://img.shields.io/github/commit-activity/m/Crazzy-Rabbit/GWAStoolkit)
 ![Stars](https://img.shields.io/github/stars/Crazzy-Rabbit/GWAStoolkit?style=social)
 
@@ -409,4 +409,4 @@ Each rejected row contributes to the first failing rule in its QC stage. The log
 
 ## License
 
-[MIT](LICENSE) © Loren Shi
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) © 2025 Loren Shi
